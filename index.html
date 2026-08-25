@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Угол Keegan &amp; Shields</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0d0e10;
+    --sign-green:#0a6b3d;
+    --sign-edge:#eef2ee;
+    --amber:#f2b544;
+    --hud-blur: blur(14px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:var(--ink);
+    font-family:Oswald,"Helvetica Neue",Arial,sans-serif;color:#fff}
+
+  /* ---------- сцена ---------- */
+  #stage{position:fixed;inset:0;isolation:isolate;background:var(--ink);
+    opacity:0;transition:opacity .9s ease}
+  #stage.ready{opacity:1}
+  .layer{position:absolute;inset:0;width:100%;height:100%;
+    object-fit:cover;object-position:var(--pan,50%) 50%;
+    will-change:opacity;transition:opacity 1.2s ease;pointer-events:none;user-select:none}
+  #l-day{opacity:1}
+  #l-wet,#l-night{opacity:0}
+  #l-gloss{opacity:0;mix-blend-mode:screen}
+
+  .grade{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1.4s ease}
+  #g-overcast{mix-blend-mode:multiply;
+    background:linear-gradient(180deg,#8f9aa8 0%,#7d8794 60%,#6f7a86 100%)}
+  #g-warm{mix-blend-mode:overlay;
+    background:linear-gradient(160deg,#ff9a3c 0%,#ff6a3d 45%,#5b3a86 100%)}
+  #g-fog{backdrop-filter:blur(2px);
+    background:linear-gradient(180deg,rgba(206,211,214,.15) 0%,rgba(206,211,214,.62) 100%)}
+  #g-bloom{mix-blend-mode:screen;opacity:0;
+    background:radial-gradient(38% 26% at 62% 34%,rgba(255,196,92,.35),transparent 70%)}
+
+  #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #flash{position:absolute;inset:0;background:#dfe8ff;opacity:0;pointer-events:none;mix-blend-mode:screen}
+  #vignette{position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(120% 90% at 50% 45%,transparent 45%,rgba(0,0,0,.55) 100%)}
+
+  /* ---------- табличка-указатель ---------- */
+  #hud{position:fixed;left:14px;bottom:calc(16px + var(--safe-b));z-index:5;
+    display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+  .blade{background:var(--sign-green);border:2px solid var(--sign-edge);border-radius:5px;
+    padding:7px 13px 6px;display:flex;align-items:baseline;gap:10px;
+    box-shadow:0 6px 20px rgba(0,0,0,.45);transform:skewX(-1deg)}
+  .blade .city{font-size:19px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;line-height:1}
+  .blade .temp{font-size:19px;font-weight:500;line-height:1;opacity:.92}
+  .meta{display:flex;gap:9px;align-items:center;padding-left:3px;
+    font-size:12.5px;font-weight:400;letter-spacing:.14em;text-transform:uppercase;
+    color:rgba(255,255,255,.72);text-shadow:0 1px 6px rgba(0,0,0,.9)}
+  .meta .dot{width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.45)}
+
+  /* ---------- звук ---------- */
+  #sound{position:fixed;right:14px;bottom:calc(16px + var(--safe-b));z-index:6;
+    width:52px;height:52px;border-radius:50%;border:2px solid rgba(255,255,255,.28);
+    background:rgba(18,18,20,.55);backdrop-filter:var(--hud-blur);
+    color:#fff;font:inherit;font-size:20px;display:grid;place-items:center;cursor:pointer;
+    transition:transform .18s ease,border-color .3s ease,background .3s ease}
+  #sound:active{transform:scale(.92)}
+  #sound.on{border-color:var(--amber);background:rgba(242,181,68,.16);color:var(--amber)}
+  #sound:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+  #hint{position:fixed;right:76px;bottom:calc(32px + var(--safe-b));z-index:6;
+    font-size:12px;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap;
+    color:rgba(255,255,255,.8);text-shadow:0 1px 6px #000;
+    transition:opacity .5s ease}
+  #hint.gone{opacity:0;pointer-events:none}
+
+  /* ---------- отладка ---------- */
+  #debug{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:14px;right:14px;z-index:9;
+    display:none;gap:8px;flex-wrap:wrap;padding:10px;border-radius:10px;
+    background:rgba(12,12,14,.82);backdrop-filter:var(--hud-blur);border:1px solid rgba(255,255,255,.14)}
+  #debug.open{display:flex}
+  #debug select{flex:1;min-width:130px;background:#1b1c1f;color:#fff;font:inherit;font-size:13px;
+    border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:7px 8px}
+  @media (prefers-reduced-motion:reduce){.layer,.grade{transition:none}}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <img id="l-day"   class="layer" src="assets/day.webp"   alt="">
+  <img id="l-wet"   class="layer" src="assets/rain.webp"  alt="">
+  <img id="l-night" class="layer" src="assets/night.webp" alt="">
+  <img id="l-gloss" class="layer" src="assets/rain.webp"  alt="">
+  <div class="grade" id="g-overcast"></div>
+  <div class="grade" id="g-warm"></div>
+  <div class="grade" id="g-bloom"></div>
+  <div class="grade" id="g-fog"></div>
+  <canvas id="fx"></canvas>
+  <div id="flash"></div>
+  <div id="vignette"></div>
+</div>
+
+<div id="hud">
+  <div class="blade">
+    <span class="city" id="city">Определяем…</span>
+    <span class="temp" id="temp">—°</span>
+  </div>
+  <div class="meta">
+    <span id="cond">Загружаем погоду</span>
+    <span class="dot"></span>
+    <span id="clock">--:--</span>
+  </div>
+</div>
+
+<button id="sound" aria-label="Включить звук улицы">♪</button>
+<span id="hint">Включить звук</span>
+
+<div id="debug">
+  <select id="d-time">
+    <option value="auto">Время: авто</option>
+    <option value="dawn">Рассвет</option>
+    <option value="day">День</option>
+    <option value="dusk">Закат</option>
+    <option value="night">Ночь</option>
+  </select>
+  <select id="d-weather">
+    <option value="auto">Погода: авто</option>
+    <option value="clear">Ясно</option>
+    <option value="clouds">Пасмурно</option>
+    <option value="rain">Дождь</option>
+    <option value="storm">Гроза</option>
+    <option value="snow">Снег</option>
+    <option value="fog">Туман</option>
+  </select>
+</div>
+
+<script>
+/* =========================================================
+   0. Telegram
+   ========================================================= */
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+  try { tg.setHeaderColor('#0d0e10'); tg.setBackgroundColor('#0d0e10'); } catch(e){}
+  try { tg.disableVerticalSwipes(); } catch(e){}
+}
+
+/* =========================================================
+   1. Состояние сцены
+   ========================================================= */
+const state = {
+  nightness: 0,   // 0 день … 1 ночь
+  golden:    0,   // подсветка рассвета/заката
+  overcast:  0,
+  rain:      0,   // интенсивность дождя 0..1
+  snow:      0,
+  fog:       0,
+  wet:       0,   // мокрый асфальт
+  storm:     false,
+  wind:      0.2  // 0..1
+};
+const override = { time:'auto', weather:'auto' };
+
+const el = id => document.getElementById(id);
+const L = {
+  day:el('l-day'), wet:el('l-wet'), night:el('l-night'), gloss:el('l-gloss'),
+  overcast:el('g-overcast'), warm:el('g-warm'), bloom:el('g-bloom'), fog:el('g-fog'),
+  flash:el('flash')
+};
+const clamp = (v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+
+function render(){
+  L.wet.style.opacity      = state.wet.toFixed(3);
+  L.night.style.opacity    = state.nightness.toFixed(3);
+  L.gloss.style.opacity    = (state.wet * state.nightness * 0.28).toFixed(3);
+  L.overcast.style.opacity = (state.overcast * 0.42 * (1 - state.nightness)).toFixed(3);
+  L.warm.style.opacity     = (state.golden * 0.55 * (1 - state.overcast * .6)).toFixed(3);
+  L.bloom.style.opacity    = (state.nightness * 0.8).toFixed(3);
+  L.fog.style.opacity      = (state.fog * 0.6).toFixed(3);
+  audio.sync();
+}
+
+/* =========================================================
+   2. Время суток → nightness / golden
+   ========================================================= */
+const PRESETS = {
+  dawn:  {nightness:.45, golden:.95},
+  day:   {nightness:0,   golden:0},
+  dusk:  {nightness:.55, golden:.9},
+  night: {nightness:1,   golden:0}
+};
+
+function minutesOf(d){ return d.getHours()*60 + d.getMinutes(); }
+
+function computeSun(nowMin, sunriseMin, sunsetMin){
+  const R = 55; // длительность перехода, мин
+  let nightness, golden = 0;
+  if (nowMin < sunriseMin - R)      nightness = 1;
+  else if (nowMin < sunriseMin + R) nightness = 1 - (nowMin - (sunriseMin - R)) / (2*R);
+  else if (nowMin < sunsetMin - R)  nightness = 0;
+  else if (nowMin < sunsetMin + R)  nightness = (nowMin - (sunsetMin - R)) / (2*R);
+  else                              nightness = 1;
+
+  const near = Math.min(Math.abs(nowMin - sunriseMin), Math.abs(nowMin - sunsetMin));
+  golden = clamp(1 - near / 70);
+  return { nightness: clamp(nightness), golden };
+}
+
+/* =========================================================
+   3. Погода: WMO-код → состояние сцены
+   ========================================================= */
+function decodeWeather(code, precipitation, cloud){
+  const r = {rain:0, snow:0, fog:0, storm:false, overcast:clamp((cloud||0)/100), label:'Ясно'};
+  const c = code;
+  if ([1,2].includes(c))            r.label = 'Переменная облачность';
+  else if (c === 3)                 r.label = 'Пасмурно';
+  else if ([45,48].includes(c))   { r.fog = c===48?1:.8; r.label='Туман'; }
+  else if (c >= 51 && c <= 57)    { r.rain=.35; r.label='Морось'; }
+  else if (c >= 61 && c <= 65)    { r.rain = c===61?.55:c===63?.75:.95; r.label='Дождь'; }
+  else if ([66,67].includes(c))   { r.rain=.7; r.label='Ледяной дождь'; }
+  else if (c >= 71 && c <= 77)    { r.snow = c===71?.4:c===73?.7:.95; r.label='Снег'; }
+  else if (c >= 80 && c <= 82)    { r.rain = c===80?.6:c===81?.8:1; r.label='Ливень'; }
+  else if ([85,86].includes(c))   { r.snow=.8; r.label='Снегопад'; }
+  else if (c >= 95)               { r.rain=.85; r.storm=true; r.label='Гроза'; }
+  if (precipitation > 0 && r.rain === 0 && r.snow === 0) r.rain = .3;
+  return r;
+}
+
+const WEATHER_PRESETS = {
+  clear:  {rain:0,  snow:0, fog:0,  storm:false, overcast:.05, label:'Ясно'},
+  clouds: {rain:0,  snow:0, fog:0,  storm:false, overcast:.95, label:'Пасмурно'},
+  rain:   {rain:.75,snow:0, fog:.1, storm:false, overcast:.9,  label:'Дождь'},
+  storm:  {rain:.95,snow:0, fog:0,  storm:true,  overcast:1,   label:'Гроза'},
+  snow:   {rain:0,  snow:.8,fog:.2, storm:false, overcast:.9,  label:'Снег'},
+  fog:    {rain:0,  snow:0, fog:.9, storm:false, overcast:.7,  label:'Туман'}
+};
+
+/* =========================================================
+   4. Геолокация → координаты
+   ========================================================= */
+function tgLocation(){
+  return new Promise(res=>{
+    const lm = tg && tg.LocationManager;
+    if (!lm) return res(null);
+    try {
+      lm.init(()=>{
+        if (!lm.isLocationAvailable) return res(null);
+        lm.getLocation(loc => res(loc ? {lat:loc.latitude, lon:loc.longitude} : null));
+      });
+      setTimeout(()=>res(null), 6000);
+    } catch(e){ res(null); }
+  });
+}
+function browserLocation(){
+  return new Promise(res=>{
+    if (!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(
+      p => res({lat:p.coords.latitude, lon:p.coords.longitude}),
+      () => res(null),
+      {timeout:7000, maximumAge:600000}
+    );
+  });
+}
+async function ipLocation(){
+  try {
+    const r = await fetch('https://ipapi.co/json/');
+    const j = await r.json();
+    if (j && j.latitude) return {lat:j.latitude, lon:j.longitude, city:j.city};
+  } catch(e){}
+  return null;
+}
+async function resolveLocation(){
+  return (await tgLocation()) || (await browserLocation()) || (await ipLocation())
+      || {lat:40.7128, lon:-74.006, city:'New York'};   // запасной вариант — дом этой сцены
+}
+async function cityName(lat, lon){
+  try {
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ru`);
+    const j = await r.json();
+    return j.city || j.locality || j.principalSubdivision || '';
+  } catch(e){ return ''; }
+}
+
+/* =========================================================
+   5. Загрузка погоды + применение
+   ========================================================= */
+let sun = {sunrise:6*60, sunset:21*60, tz:null};
+
+async function loadWeather(){
+  const loc = await resolveLocation();
+  const name = loc.city || await cityName(loc.lat, loc.lon);
+  if (name) el('city').textContent = name;
+
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}`
+    + `&current=temperature_2m,weather_code,is_day,wind_speed_10m,precipitation,cloud_cover`
+    + `&daily=sunrise,sunset&timezone=auto`;
+  try {
+    const j = await (await fetch(url)).json();
+    const cur = j.current;
+    sun.sunrise = toMin(j.daily.sunrise[0]);
+    sun.sunset  = toMin(j.daily.sunset[0]);
+    sun.tz      = j.timezone;
+
+    const w = decodeWeather(cur.weather_code, cur.precipitation, cur.cloud_cover);
+    applyWeather(w);
+    state.wind = clamp((cur.wind_speed_10m || 0) / 45);
+    el('temp').textContent = Math.round(cur.temperature_2m) + '°';
+  } catch(e){
+    el('cond').textContent = 'Погода недоступна';
+  }
+  tick();
+}
+const toMin = iso => { const t = iso.split('T')[1].split(':'); return (+t[0])*60 + (+t[1]); };
+
+function applyWeather(w){
+  state.rain = w.rain; state.snow = w.snow; state.fog = w.fog;
+  state.storm = w.storm; state.overcast = w.overcast;
+  state.wet = clamp(w.rain > 0 ? .55 + w.rain*.45 : 0);
+  el('cond').textContent = w.label;
+}
+
+/* локальное время пользователя по данным Open-Meteo */
+function localNow(){
+  if (!sun.tz) return new Date();
+  try { return new Date(new Date().toLocaleString('en-US', {timeZone: sun.tz})); }
+  catch(e){ return new Date(); }
+}
+
+function tick(){
+  const now = localNow();
+  el('clock').textContent = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+
+  if (override.time === 'auto') {
+    const s = computeSun(minutesOf(now), sun.sunrise, sun.sunset);
+    state.nightness = s.nightness; state.golden = s.golden;
+  } else {
+    Object.assign(state, PRESETS[override.time]);
+  }
+  if (override.weather !== 'auto') applyWeather(WEATHER_PRESETS[override.weather]);
+  render();
+}
+
+/* =========================================================
+   6. Осадки и молнии на canvas
+   ========================================================= */
+const cv = el('fx'), ctx = cv.getContext('2d');
+let W = 0, H = 0, drops = [], flakes = [];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function resize(){
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+addEventListener('resize', resize); resize();
+
+const rand = (a,b)=>a + Math.random()*(b-a);
+function seedDrops(n){
+  while (drops.length < n) drops.push({x:rand(-100,W+100), y:rand(-H,H), len:rand(12,30), v:rand(11,19), a:rand(.18,.5)});
+  drops.length = n;
+}
+function seedFlakes(n){
+  while (flakes.length < n) flakes.push({x:rand(0,W), y:rand(-H,H), r:rand(1,2.8), v:rand(.6,1.9), p:rand(0,6.28), a:rand(.35,.85)});
+  flakes.length = n;
+}
+
+let last = 0, stormTimer = 0, nextStrike = rand(5,14);
+function frame(ts){
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const dt = Math.min((ts - last)/16.7 || 1, 3); last = ts;
+  ctx.clearRect(0,0,W,H);
+
+  const tilt = 0.22 + state.wind * 0.75;
+
+  if (state.rain > 0.02 && !reduced){
+    seedDrops(Math.round(60 + state.rain * 170));
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = state.nightness > .5 ? 'rgba(198,214,236,' : 'rgba(226,236,248,';
+    for (const d of drops){
+      const speed = d.v * (0.5 + state.rain) * dt;
+      d.x += tilt * speed; d.y += speed;
+      if (d.y > H + 20){ d.y = rand(-120,-10); d.x = rand(-120, W+120); }
+      ctx.beginPath();
+      ctx.globalAlpha = d.a * (0.45 + state.rain*0.55);
+      ctx.lineWidth = d.len > 24 ? 1.6 : 1.1;
+      ctx.strokeStyle = `rgba(214,228,246,${(d.a*(.4+state.rain*.6)).toFixed(3)})`;
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x - tilt*d.len, d.y - d.len);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  } else drops.length = 0;
+
+  if (state.snow > 0.02 && !reduced){
+    seedFlakes(Math.round(40 + state.snow * 130));
+    for (const f of flakes){
+      f.p += 0.02*dt;
+      f.y += f.v * dt * (0.6 + state.snow);
+      f.x += (Math.sin(f.p) * 0.7 + tilt*0.9) * dt;
+      if (f.y > H + 10){ f.y = -10; f.x = rand(-40, W+40); }
+      if (f.x > W + 40) f.x = -40; if (f.x < -40) f.x = W + 40;
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,255,255,${f.a})`;
+      ctx.arc(f.x, f.y, f.r, 0, 6.283);
+      ctx.fill();
+    }
+  } else flakes.length = 0;
+
+  if (state.storm && !reduced){
+    stormTimer += dt/60;
+    if (stormTimer > nextStrike){ strike(); stormTimer = 0; nextStrike = rand(6,20); }
+  }
+}
+requestAnimationFrame(frame);
+
+function strike(){
+  const f = L.flash, peak = 0.35 + Math.random()*0.45;
+  const seq = [[peak,60],[0,50],[peak*0.75,90],[0,260]];
+  let d = 0;
+  seq.forEach(([o,ms])=>{ setTimeout(()=>{ f.style.transition = `opacity ${ms}ms linear`; f.style.opacity = o; }, d); d += ms; });
+  audio.thunder(600 + Math.random()*1800);
+}
+
+/* =========================================================
+   7. Звук
+   ========================================================= */
+const audio = (()=>{
+  let ac = null, on = false;
+  const beds = {};
+  const SRC = {
+    dayAmb:  'audio/city-day.mp3',
+    nightAmb:'audio/city-night.mp3',
+    rain:    'audio/rain.mp3',
+    wind:    'audio/wind.mp3'
+  };
+  const THUNDER = ['audio/thunder-1.mp3','audio/thunder-2.mp3'];
+
+  function build(){
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    for (const [k, src] of Object.entries(SRC)){
+      const a = new Audio(src);
+      a.loop = true; a.crossOrigin = 'anonymous'; a.preload = 'auto'; a.volume = 1;
+      const g = ac.createGain(); g.gain.value = 0;
+      try { ac.createMediaElementSource(a).connect(g).connect(ac.destination); } catch(e){}
+      a.addEventListener('error', ()=>{ beds[k] = null; });
+      beds[k] = {a, g};
+      a.play().catch(()=>{});
+    }
+  }
+  function set(k, v){
+    const b = beds[k]; if (!b || !ac) return;
+    b.g.gain.setTargetAtTime(clamp(v,0,1), ac.currentTime, 1.2);
+  }
+  return {
+    get on(){ return on; },
+    toggle(){
+      if (!ac) build();
+      on = !on;
+      if (on && ac.state === 'suspended') ac.resume();
+      Object.values(beds).forEach(b => b && b.a.play().catch(()=>{}));
+      this.sync();
+      return on;
+    },
+    sync(){
+      if (!on || !ac) return;
+      const day = 1 - state.nightness;
+      set('dayAmb',   day * (1 - state.rain*0.45) * 0.8);
+      set('nightAmb', state.nightness * (1 - state.rain*0.4) * 0.7);
+      set('rain',     state.rain * 0.9);
+      set('wind',     clamp(state.wind*0.8 + state.snow*0.3) * 0.5);
+    },
+    thunder(delayMs){
+      if (!on) return;
+      const a = new Audio(THUNDER[Math.floor(Math.random()*THUNDER.length)]);
+      a.volume = 0.55 + Math.random()*0.35;
+      setTimeout(()=>a.play().catch(()=>{}), delayMs);
+    }
+  };
+})();
+
+el('sound').addEventListener('click', ()=>{
+  const on = audio.toggle();
+  el('sound').classList.toggle('on', on);
+  el('sound').textContent = on ? '♪' : '✕';
+  el('sound').setAttribute('aria-label', on ? 'Выключить звук улицы' : 'Включить звук улицы');
+  el('hint').classList.add('gone');
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+});
+setTimeout(()=>el('hint').classList.add('gone'), 6000);
+
+/* =========================================================
+   8. Панорамирование пальцем
+   ========================================================= */
+let panX = 50, dragX = null;
+const stage = el('stage');
+stage.addEventListener('touchstart', e => dragX = e.touches[0].clientX, {passive:true});
+stage.addEventListener('touchmove', e => {
+  if (dragX === null) return;
+  const dx = e.touches[0].clientX - dragX;
+  dragX = e.touches[0].clientX;
+  panX = clamp(panX - dx/innerWidth*70, 0, 100);
+  stage.style.setProperty('--pan', panX + '%');
+}, {passive:true});
+stage.addEventListener('touchend', ()=> dragX = null, {passive:true});
+
+/* =========================================================
+   9. Отладка: ?debug=1 или пять тапов по табличке
+   ========================================================= */
+let taps = 0, tapT = 0;
+el('hud').addEventListener('click', ()=>{
+  const now = Date.now();
+  taps = now - tapT < 600 ? taps+1 : 1; tapT = now;
+  if (taps >= 5) el('debug').classList.add('open');
+});
+if (new URLSearchParams(location.search).get('debug') === '1') el('debug').classList.add('open');
+el('d-time').addEventListener('change', e => { override.time = e.target.value; tick(); });
+el('d-weather').addEventListener('change', e => {
+  override.weather = e.target.value;
+  if (override.weather === 'auto') loadWeather(); else tick();
+});
+
+/* =========================================================
+   10. Старт
+   ========================================================= */
+Promise.all([...document.querySelectorAll('.layer')].map(img =>
+  img.complete ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; })
+)).then(()=> stage.classList.add('ready'));
+
+loadWeather();
+setInterval(tick, 30000);            // пересчёт времени суток
+setInterval(loadWeather, 10*60*1000); // обновление погоды
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) tick(); });
+</script>
+</body>
+</html>
